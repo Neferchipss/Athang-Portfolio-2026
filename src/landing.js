@@ -7,7 +7,8 @@ const TRAIL = 24; // cursor history points that leave a lingering wake
 const vert = /* glsl */ `
   uniform float uTime, uDpr, uReveal, uIdle;
   uniform vec2 uRes;
-  uniform vec4 uTrail[${TRAIL}]; // xy = px position, z = strength, w = unused
+  uniform vec4 uTrail[${TRAIL}]; // xy = px position, z = strength (decays), w = birth time
+  uniform vec3 uCursor;           // xy = lagged cursor px, z = eased hover strength
   attribute vec2 aHome;
   attribute vec4 aSeed;
   varying float vA;
@@ -95,11 +96,20 @@ const vert = /* glsl */ `
       if (tr.z < 0.001) continue;
       vec2 d = aHome - tr.xy;
       float r = 120.0 + 70.0 * tr.z;
-      gather += exp(-dot(d, d) / (r * r)) * tr.z;
+      // each particle answers a new trail point over its own 0.35-1.2s, so the name
+      // assembles progressively instead of snapping
+      float rise = smoothstep(0.0, mix(0.35, 1.2, aSeed.y), uTime - tr.w);
+      gather += exp(-dot(d, d) / (r * r)) * tr.z * rise;
     }
+    // resting brush under the cursor: holds the reveal while hovering
+    vec2 dc = aHome - uCursor.xy;
+    gather += exp(-dot(dc, dc) / (165.0 * 165.0)) * uCursor.z * 1.15;
     // each particle needs a slightly different pull, so edges of the reveal shimmer
-    float k = dust ? 0.0 : smoothstep(0.15 + 0.35 * aSeed.y, 0.9 + 0.3 * aSeed.y, gather);
-    vec2 p = mix(sc, home, k);
+    float k = dust ? 0.0 : smoothstep(0.1 + 0.3 * aSeed.y, 0.85 + 0.3 * aSeed.y, gather);
+    // eased travel along a curved path: particles swirl in rather than sliding straight
+    float e = k * k * (3.0 - 2.0 * k);
+    vec2 path = home - sc;
+    vec2 p = mix(sc, home, e) + vec2(-path.y, path.x) * sin(e * 3.14159) * 0.22 * (aSeed.x - 0.5) * 2.0;
     // intro: fade/drift in from further out
     // (intro just fades in; see vA)
 
@@ -164,6 +174,7 @@ export async function createLanding(canvas) {
   const trail = Array.from({ length: TRAIL }, () => new THREE.Vector4());
   const uniforms = {
     uTime: { value: 0 }, uDpr: { value: dpr }, uReveal: { value: 0 }, uIdle: { value: 0 },
+    uCursor: { value: new THREE.Vector3(-9999, -9999, 0) },
     uRes: { value: new THREE.Vector2() }, uTrail: { value: trail },
   };
   const geo = new THREE.BufferGeometry();
@@ -195,13 +206,18 @@ export async function createLanding(canvas) {
   addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(build, 150); });
 
   // cursor wake: push a new point every ~16px of travel, older points fade
-  let head = 0, last = null, lastMove = 0;
+  let head = 0, last = null, lastMove = 0, hovering = false;
+  const aim = { x: -9999, y: -9999 };
+  document.addEventListener('pointerleave', () => { hovering = false; });
+  addEventListener('blur', () => { hovering = false; });
   addEventListener('pointermove', (e) => {
     const x = e.clientX, y = e.clientY;
+    aim.x = x; aim.y = y;
+    if (!hovering) { hovering = true; if (uniforms.uCursor.value.z < 0.05) uniforms.uCursor.value.set(x, y, uniforms.uCursor.value.z); }
     if (last && Math.hypot(x - last.x, y - last.y) < 16) return;
     const speed = last ? Math.min(Math.hypot(x - last.x, y - last.y) / 60, 1) : 0.5;
     last = { x, y };
-    trail[head].set(x, y, 0.35 + speed * 0.65, 0);
+    trail[head].set(x, y, 0.35 + speed * 0.65, uniforms.uTime.value);
     lastMove = performance.now();
     head = (head + 1) % TRAIL;
   });
@@ -217,8 +233,13 @@ export async function createLanding(canvas) {
     uniforms.uReveal.value = 1 - Math.pow(1 - r, 3);
     // idle eases in ~1.2s after the cursor stops, and out quickly when it moves
     const idle = performance.now() - lastMove > 1200 ? 1 : 0;
+    // brush lags the pointer (~0.2s) and fades in/out, so nothing snaps
+    const cur = uniforms.uCursor.value;
+    cur.x += (aim.x - cur.x) * (1 - Math.exp(-dt * 5));
+    cur.y += (aim.y - cur.y) * (1 - Math.exp(-dt * 5));
+    cur.z += ((hovering ? 1 : 0) - cur.z) * (1 - Math.exp(-dt * (hovering ? 1.6 : 1.1)));
     uniforms.uIdle.value += (idle - uniforms.uIdle.value) * (1 - Math.exp(-dt * (idle ? 0.8 : 4)));
-    for (const p of trail) p.z *= Math.pow(0.45, dt); // ~0.9s half-life: a sweep leaves the name readable briefly
+    for (const p of trail) p.z *= Math.pow(0.6, dt); // ~1.4s half-life: covers the staggered rise, then lets go gently
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
   }
