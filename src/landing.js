@@ -5,7 +5,7 @@ import * as THREE from 'three';
 const TRAIL = 24; // cursor history points that leave a lingering wake
 
 const vert = /* glsl */ `
-  uniform float uTime, uDpr, uReveal;
+  uniform float uTime, uDpr, uReveal, uIdle;
   uniform vec2 uRes;
   uniform vec4 uTrail[${TRAIL}]; // xy = px position, z = strength, w = unused
   attribute vec2 aHome;
@@ -74,6 +74,14 @@ const vert = /* glsl */ `
     // intro: particles condense from a wide scatter
     p = mix(aHome + (aSeed.zw - 0.5) * uRes * 1.6, p, uReveal);
 
+    // idle: the name breathes (slow swell from the centre) and warps in soft waves
+    float breath = sin(uTime * 0.85);                 // ~7.4s cycle
+    vec2 fromC = p - uRes * 0.5;
+    p = uRes * 0.5 + fromC * (1.0 + uIdle * 0.022 * breath);
+    float wob = 0.6 + 0.4 * sin(uTime * 0.31);
+    p.x += uIdle * 11.0 * wob * sin(p.y * 0.016 + uTime * 1.1);
+    p.y += uIdle * 6.0 * sin(p.x * 0.009 - uTime * 0.7 + aSeed.x * 0.6);
+
     float glow = 0.0;
     for (int i = 0; i < ${TRAIL}; i++) {
       vec4 tr = uTrail[i];
@@ -86,7 +94,7 @@ const vert = /* glsl */ `
       glow += f;
     }
 
-    vA = (0.025 + 0.05 * aSeed.z) * uReveal + min(glow, 1.0) * 0.35;
+    vA = (0.025 + 0.05 * aSeed.z) * uReveal * (1.0 + uIdle * 0.45 * (breath * 0.5 + 0.5)) + min(glow, 1.0) * 0.35;
     vec2 ndc = (p / uRes) * 2.0 - 1.0;
     gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
     gl_PointSize = (1.0 + aSeed.y * 0.8 + min(glow, 1.0) * 0.8) * uDpr;
@@ -143,7 +151,7 @@ export async function createLanding(canvas) {
 
   const trail = Array.from({ length: TRAIL }, () => new THREE.Vector4());
   const uniforms = {
-    uTime: { value: 0 }, uDpr: { value: dpr }, uReveal: { value: 0 },
+    uTime: { value: 0 }, uDpr: { value: dpr }, uReveal: { value: 0 }, uIdle: { value: 0 },
     uRes: { value: new THREE.Vector2() }, uTrail: { value: trail },
   };
   const geo = new THREE.BufferGeometry();
@@ -175,13 +183,14 @@ export async function createLanding(canvas) {
   addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(build, 150); });
 
   // cursor wake: push a new point every ~16px of travel, older points fade
-  let head = 0, last = null;
+  let head = 0, last = null, lastMove = 0;
   addEventListener('pointermove', (e) => {
     const x = e.clientX, y = e.clientY;
     if (last && Math.hypot(x - last.x, y - last.y) < 16) return;
     const speed = last ? Math.min(Math.hypot(x - last.x, y - last.y) / 60, 1) : 0.5;
     last = { x, y };
     trail[head].set(x, y, 0.35 + speed * 0.65, 0);
+    lastMove = performance.now();
     head = (head + 1) % TRAIL;
   });
 
@@ -194,6 +203,9 @@ export async function createLanding(canvas) {
     // wall-clock based so a throttled tab still finishes the intro; ease-out cubic
     const r = Math.min(1, clock.elapsedTime / 2.2);
     uniforms.uReveal.value = 1 - Math.pow(1 - r, 3);
+    // idle eases in ~1.2s after the cursor stops, and out quickly when it moves
+    const idle = performance.now() - lastMove > 1200 ? 1 : 0;
+    uniforms.uIdle.value += (idle - uniforms.uIdle.value) * (1 - Math.exp(-dt * (idle ? 0.8 : 4)));
     for (const p of trail) p.z *= Math.pow(0.25, dt); // ~0.5s half-life wake
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
