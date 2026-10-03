@@ -10,6 +10,7 @@ const DIRS = {
   skip: resolve(ROOT, 'raw/skipped'),
   fanverse: resolve(ROOT, 'projects/fanverse'),
   blytz: resolve(ROOT, 'projects/blytz'),
+  personal: resolve(ROOT, 'projects/personal'),
 };
 const IMG = /\.(png|jpe?g|webp|gif)$/i;
 const list = (d) => (fs.existsSync(d) ? fs.readdirSync(d).filter((f) => IMG.test(f)).sort() : []);
