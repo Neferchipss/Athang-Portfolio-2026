@@ -1,5 +1,5 @@
-// Landing: name rendered as a drifting particle smoke; the cursor stirs and lights it
-// (serotonin.co-style: near-invisible at rest, exclusion-blended over the page).
+// Landing: the name's particles rest scattered as a drifting, breathing cloud; the cursor
+// gathers them back into ATHANG THARANEY where it passes (exclusion-blended over the page).
 import * as THREE from 'three';
 
 const TRAIL = 24; // cursor history points that leave a lingering wake
@@ -66,38 +66,43 @@ const vert = /* glsl */ `
   void main(){
     float t = uTime * 0.06 + aSeed.x * 0.4;
     float scale = 1.0 / 420.0;
-    // two octaves of drift; dust (aSeed.w > .8) drifts further than the name
-    float amp = mix(2.2, 26.0, step(0.8, aSeed.w)) * (0.6 + aSeed.y);
-    vec2 p = aHome;
-    p += curl(p * scale, t) * amp;
-    p += curl(p * scale * 3.1 + 7.0, t * 1.7) * amp * 0.35;
-    // intro: particles condense from a wide scatter
-    p = mix(aHome + (aSeed.zw - 0.5) * uRes * 1.6, p, uReveal);
+    bool dust = aSeed.w > 0.8;
 
-    // idle: the name breathes (slow swell from the centre) and warps in soft waves
+    // the name, held almost still (crisp target)
+    vec2 home = aHome + curl(aHome * scale * 3.0, t) * 1.2;
+
+    // resting state: letters blown apart into a drifting nebula, no legible shape
+    vec2 sc = aHome + (aSeed.zw - 0.5) * uRes * vec2(0.55, 0.7);
+    sc += curl(sc * scale, t) * 60.0 * (0.6 + aSeed.y);
+    sc += curl(sc * scale * 3.1 + 7.0, t * 1.7) * 18.0;
+    // idle: the cloud breathes (slow swell from the centre) and warps in soft waves
     float breath = sin(uTime * 0.85);                 // ~7.4s cycle
-    vec2 fromC = p - uRes * 0.5;
-    p = uRes * 0.5 + fromC * (1.0 + uIdle * 0.022 * breath);
+    sc = uRes * 0.5 + (sc - uRes * 0.5) * (1.0 + uIdle * 0.03 * breath);
     float wob = 0.6 + 0.4 * sin(uTime * 0.31);
-    p.x += uIdle * 11.0 * wob * sin(p.y * 0.016 + uTime * 1.1);
-    p.y += uIdle * 6.0 * sin(p.x * 0.009 - uTime * 0.7 + aSeed.x * 0.6);
+    sc.x += uIdle * 14.0 * wob * sin(sc.y * 0.016 + uTime * 1.1);
+    sc.y += uIdle * 8.0 * sin(sc.x * 0.009 - uTime * 0.7 + aSeed.x * 0.6);
 
-    float glow = 0.0;
+    // cursor wake gathers letter particles back to their place in the name;
+    // measured at the home position so the revealed patch stays stable
+    float gather = 0.0;
     for (int i = 0; i < ${TRAIL}; i++) {
       vec4 tr = uTrail[i];
       if (tr.z < 0.001) continue;
-      vec2 d = p - tr.xy;
-      float r = 70.0 + 40.0 * tr.z;
-      float f = exp(-dot(d, d) / (r * r)) * tr.z;
-      vec2 n = d / (length(d) + 1.0);
-      p += (n * 14.0 + vec2(-n.y, n.x) * 26.0 * (aSeed.y - 0.5)) * f; // push + swirl
-      glow += f;
+      vec2 d = aHome - tr.xy;
+      float r = 120.0 + 70.0 * tr.z;
+      gather += exp(-dot(d, d) / (r * r)) * tr.z;
     }
+    // each particle needs a slightly different pull, so edges of the reveal shimmer
+    float k = dust ? 0.0 : smoothstep(0.15 + 0.35 * aSeed.y, 0.9 + 0.3 * aSeed.y, gather);
+    vec2 p = mix(sc, home, k);
+    // intro: fade/drift in from further out
+    p = mix(sc + (aSeed.zw - 0.5) * uRes * 0.8, p, uReveal);
 
-    vA = (0.025 + 0.05 * aSeed.z) * uReveal * (1.0 + uIdle * 0.45 * (breath * 0.5 + 0.5)) + min(glow, 1.0) * 0.35;
+    float base = (0.03 + 0.05 * aSeed.z) * (1.0 + uIdle * 0.45 * (breath * 0.5 + 0.5));
+    vA = (base + k * 0.32) * uReveal;
     vec2 ndc = (p / uRes) * 2.0 - 1.0;
     gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
-    gl_PointSize = (1.0 + aSeed.y * 0.8 + min(glow, 1.0) * 0.8) * uDpr;
+    gl_PointSize = (1.0 + aSeed.y * 0.8 + k * 0.5) * uDpr;
   }
 `;
 
@@ -206,7 +211,7 @@ export async function createLanding(canvas) {
     // idle eases in ~1.2s after the cursor stops, and out quickly when it moves
     const idle = performance.now() - lastMove > 1200 ? 1 : 0;
     uniforms.uIdle.value += (idle - uniforms.uIdle.value) * (1 - Math.exp(-dt * (idle ? 0.8 : 4)));
-    for (const p of trail) p.z *= Math.pow(0.25, dt); // ~0.5s half-life wake
+    for (const p of trail) p.z *= Math.pow(0.45, dt); // ~0.9s half-life: a sweep leaves the name readable briefly
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
   }
