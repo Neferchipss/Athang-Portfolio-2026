@@ -1,5 +1,5 @@
 // Landing: the name's particles rest scattered as a drifting, breathing cloud; the cursor
-// gathers them back into ATHANG THARANEY where it passes (exclusion-blended over the page).
+// gathers them back into ATHANG where it passes (exclusion-blended over the page).
 import * as THREE from 'three';
 
 const TRAIL = 24; // cursor history points that leave a lingering wake
@@ -71,10 +71,15 @@ const vert = /* glsl */ `
     // the name, held almost still (crisp target)
     vec2 home = aHome + curl(aHome * scale * 3.0, t) * 1.2;
 
-    // resting state: letters blown apart into a drifting nebula, no legible shape
-    vec2 sc = aHome + (aSeed.zw - 0.5) * uRes * vec2(0.55, 0.7);
-    sc += curl(sc * scale, t) * 60.0 * (0.6 + aSeed.y);
-    sc += curl(sc * scale * 3.1 + 7.0, t * 1.7) * 18.0;
+    // resting state: free particles spread over the whole viewport (independent of the
+    // letters, so the cloud keeps no trace of their footprint), churned by 3 octaves of curl
+    float tc = uTime * 0.16 + aSeed.x * 3.0;
+    vec2 sc = vec2(fract(aSeed.z * 7.13 + aSeed.x), fract(aSeed.w * 5.71 + aSeed.y * 3.3)) * (uRes + 200.0) - 100.0;
+    sc += curl(sc / 300.0, tc) * 150.0 * (0.5 + aSeed.y);
+    sc += curl(sc / 110.0 + 7.0, tc * 2.3) * 48.0;
+    sc += curl(sc / 35.0 - 3.0, tc * 5.0) * 10.0;
+    // wrap around the edges (with a margin) so nothing piles up at a boundary
+    sc = mod(sc + 100.0, uRes + 200.0) - 100.0;
     // idle: the cloud breathes (slow swell from the centre) and warps in soft waves
     float breath = sin(uTime * 0.85);                 // ~7.4s cycle
     sc = uRes * 0.5 + (sc - uRes * 0.5) * (1.0 + uIdle * 0.03 * breath);
@@ -96,7 +101,7 @@ const vert = /* glsl */ `
     float k = dust ? 0.0 : smoothstep(0.15 + 0.35 * aSeed.y, 0.9 + 0.3 * aSeed.y, gather);
     vec2 p = mix(sc, home, k);
     // intro: fade/drift in from further out
-    p = mix(sc + (aSeed.zw - 0.5) * uRes * 0.8, p, uReveal);
+    // (intro just fades in; see vA)
 
     float base = (0.03 + 0.05 * aSeed.z) * (1.0 + uIdle * 0.45 * (breath * 0.5 + 0.5));
     vA = (base + k * 0.32) * uReveal;
@@ -120,10 +125,12 @@ function sampleText(lines, w, h, count) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
-  const size = Math.min(w / 6.2, h / 4.2);
   g.fillStyle = '#fff';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
+  g.font = '400 100px Anton, Impact, sans-serif';
+  const longest = Math.max(...lines.map((l) => g.measureText(l).width));
+  const size = Math.min((w * 0.72) / longest * 100, (h * 0.5) / lines.length);
   g.font = `400 ${size}px Anton, Impact, sans-serif`;
   lines.forEach((s, i) => g.fillText(s, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.02));
   const data = g.getImageData(0, 0, w, h).data;
@@ -172,7 +179,7 @@ export async function createLanding(canvas) {
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h);
     uniforms.uRes.value.set(w, h);
-    const { homes, dust } = sampleText(['ATHANG', 'THARANEY'], w, h, COUNT);
+    const { homes, dust } = sampleText(['ATHANG'], w, h, COUNT);
     const seeds = new Float32Array(COUNT * 4);
     for (let i = 0; i < COUNT; i++) {
       seeds[i * 4] = Math.random(); seeds[i * 4 + 1] = Math.random(); seeds[i * 4 + 2] = Math.random();
