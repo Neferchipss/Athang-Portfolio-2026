@@ -1,0 +1,357 @@
+// The gallery hall: Blender geometry (public/models/hall.glb) re-drawn as white edge lines
+// + point clouds (after the reference), walked by scroll, with 5 clickable project screens.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect, NoiseEffect,
+  BlendFunction } from 'postprocessing';
+
+export const PROJECTS = [
+  { id: 'fanverse', title: 'FANVERSE' },
+  { id: 'blytz', title: 'BLYTZ' },
+  { id: 'vaani', title: 'VAANI' },
+  { id: 'np', title: 'NATIONAL PERMIT' },
+  { id: 'personal', title: 'PERSONAL' },
+];
+
+// points per m² of surface, and line opacity, per Blender object
+const LOOK = {
+  Floor: { density: 0.0, lines: 0.0 },
+  EndWall: { density: 1.2, lines: 0.5 },
+  Columns: { density: 30, lines: 0.5 },
+  WallFrames: { density: 10, lines: 0.42 },
+  Ceiling: { density: 3, lines: 0.42 },
+  Benches: { density: 50, lines: 0.75 },
+  Pendants: { density: 60, lines: 0.35 },
+  Figures: { density: 1300, lines: 0.0, drip: true },
+  Frame: { density: 40, lines: 0.8 },
+};
+const EYE = 1.7;
+const VIEW_DIST = 7.2; // how far in front of a screen the walker stops
+
+const pointsVert = /* glsl */ `
+  uniform float uTime, uScale;
+  attribute float aSeed, aDrip;
+  varying float vAlpha;
+  varying float vFog;
+  void main(){
+    vec3 p = position;
+    float a = 0.35 + 0.65 * fract(aSeed * 13.7);
+    // dripping particles: a share of each figure's points slides down and fades
+    if (aDrip > 0.5 && fract(aSeed * 7.3) > 0.55) {
+      float k = fract(uTime * (0.05 + 0.08 * fract(aSeed * 3.1)) + aSeed);
+      p.y -= k * 1.6;
+      a *= 1.0 - k;
+    }
+    a *= 0.75 + 0.25 * sin(uTime * (1.0 + 3.0 * fract(aSeed * 5.0)) + aSeed * 40.0); // twinkle
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = (1.2 + 1.6 * fract(aSeed * 17.0)) * uScale / -mv.z;
+    vAlpha = a;
+    vFog = -mv.z;
+  }
+`;
+const pointsFrag = /* glsl */ `
+  uniform float uFog;
+  varying float vAlpha;
+  varying float vFog;
+  void main(){
+    float d = length(gl_PointCoord - 0.5);
+    float fog = exp(-uFog * uFog * vFog * vFog);
+    gl_FragColor = vec4(vec3(1.0), smoothstep(0.5, 0.0, d) * vAlpha * fog);
+  }
+`;
+
+function lookFor(name) {
+  const base = name.replace(/[._]\w*$/, '');
+  return LOOK[base] ?? (name.startsWith('Frame_') ? LOOK.Frame : { density: 8, lines: 0.4 });
+}
+
+function samplePoints(mesh, count, drip) {
+  const sampler = new MeshSurfaceSampler(mesh).build();
+  const pos = new Float32Array(count * 3), seed = new Float32Array(count), dripA = new Float32Array(count);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    sampler.sample(v);
+    v.applyMatrix4(mesh.matrixWorld);
+    pos.set([v.x, v.y, v.z], i * 3);
+    seed[i] = Math.random();
+    dripA[i] = drip ? 1 : 0;
+  }
+  return { pos, seed, dripA };
+}
+
+function surfaceArea(geo) {
+  const p = geo.attributes.position, idx = geo.index;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  let area = 0;
+  const n = idx ? idx.count : p.count;
+  for (let i = 0; i < n; i += 3) {
+    const [i0, i1, i2] = idx ? [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)] : [i, i + 1, i + 2];
+    a.fromBufferAttribute(p, i0); b.fromBufferAttribute(p, i1); c.fromBufferAttribute(p, i2);
+    area += b.sub(a).cross(c.sub(a)).length() / 2;
+  }
+  return area;
+}
+
+// Title card for projects that have no images yet
+function titleTexture(title, sub) {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 640;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#050505'; g.fillRect(0, 0, 1024, 640);
+  g.strokeStyle = 'rgba(255,255,255,.25)'; g.strokeRect(24, 24, 976, 592);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '400 120px Anton, Impact, sans-serif'; g.fillText(title, 512, 300);
+  g.font = '700 22px "JetBrains Mono", monospace'; g.fillStyle = 'rgba(255,255,255,.55)'; g.fillText(sub, 512, 410);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false; // glTF UV convention
+  return t;
+}
+
+export async function createHall(canvas, { onHover, onStop } = {}) {
+  const [gltf, manifest] = await Promise.all([
+    new GLTFLoader().loadAsync('/models/hall.glb'),
+    fetch('/media/manifest.json').then((r) => r.json()),
+  ]);
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  const dpr = Math.min(devicePixelRatio, 1.75);
+  renderer.setPixelRatio(dpr);
+  renderer.setClearColor(0x000000, 1);
+  const scene = new THREE.Scene();
+  const FOG = 0.034;
+  scene.fog = new THREE.FogExp2(0x000000, FOG);
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 200);
+
+  const root = gltf.scene;
+  root.updateMatrixWorld(true);
+  const pointsMat = new THREE.ShaderMaterial({
+    vertexShader: pointsVert, fragmentShader: pointsFrag,
+    uniforms: { uTime: { value: 0 }, uScale: { value: 1 }, uFog: { value: FOG } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+
+  const screens = [];
+  const allPos = [], allSeed = [], allDrip = [];
+  const lineGroups = {};
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.name.startsWith('Screen_')) {
+      const id = o.name.slice(7);
+      screens.push({ id, mesh: o });
+      return;
+    }
+    const look = lookFor(o.name);
+    if (look.lines > 0) {
+      const edges = new THREE.EdgesGeometry(o.geometry, 25);
+      edges.applyMatrix4(o.matrixWorld);
+      const mat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: look.lines, fog: true, depthWrite: false });
+      const ls = new THREE.LineSegments(edges, mat);
+      ls.name = o.name;
+      scene.add(ls);
+      lineGroups[o.name] = ls;
+    }
+    if (look.density > 0) {
+      const n = Math.min(400000, Math.round(surfaceArea(o.geometry) * look.density));
+      const s = samplePoints(o, n, !!look.drip);
+      allPos.push(s.pos); allSeed.push(s.seed); allDrip.push(s.dripA);
+    }
+  });
+
+  // one draw call for every point in the hall
+  const cat = (arrs) => { const out = new Float32Array(arrs.reduce((n, a) => n + a.length, 0)); let o = 0; for (const a of arrs) { out.set(a, o); o += a.length; } return out; };
+  const pgeo = new THREE.BufferGeometry();
+  pgeo.setAttribute('position', new THREE.BufferAttribute(cat(allPos), 3));
+  pgeo.setAttribute('aSeed', new THREE.BufferAttribute(cat(allSeed), 1));
+  pgeo.setAttribute('aDrip', new THREE.BufferAttribute(cat(allDrip), 1));
+  const cloud = new THREE.Points(pgeo, pointsMat);
+  cloud.frustumCulled = false;
+  scene.add(cloud);
+
+  // floor: dark mirror + faint grid, like the glossy floor in the reference
+  const floorBox = new THREE.Box3().setFromObject(root.getObjectByName('Floor'));
+  const fw = floorBox.max.x - floorBox.min.x, fl = floorBox.max.z - floorBox.min.z, fz = (floorBox.max.z + floorBox.min.z) / 2;
+  const mirror = new Reflector(new THREE.PlaneGeometry(fw, fl), {
+    textureWidth: Math.round(innerWidth * dpr * 0.5), textureHeight: Math.round(innerHeight * dpr * 0.5), color: 0x555555,
+  });
+  mirror.rotation.x = -Math.PI / 2; mirror.position.set(0, 0, fz);
+  scene.add(mirror);
+  const tint = new THREE.Mesh(new THREE.PlaneGeometry(fw, fl), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.88 }));
+  tint.rotation.x = -Math.PI / 2; tint.position.set(0, 0.002, fz);
+  scene.add(tint);
+  const grid = [];
+  for (let x = Math.ceil(floorBox.min.x / 1.5) * 1.5; x <= floorBox.max.x; x += 1.5) grid.push(x, 0.004, floorBox.min.z, x, 0.004, floorBox.max.z);
+  for (let z = Math.ceil(floorBox.min.z / 1.5) * 1.5; z <= floorBox.max.z; z += 1.5) grid.push(floorBox.min.x, 0.004, z, floorBox.max.x, 0.004, z);
+  const ggeo = new THREE.BufferGeometry(); ggeo.setAttribute('position', new THREE.Float32BufferAttribute(grid, 3));
+  scene.add(new THREE.LineSegments(ggeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.07, fog: true })));
+
+  // screens: cover image (first in the project) or a title card while empty
+  const texLoader = new THREE.TextureLoader();
+  const order = PROJECTS.map((p) => p.id);
+  screens.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const stops = [];
+  for (const s of screens) {
+    const info = PROJECTS.find((p) => p.id === s.id);
+    const imgs = manifest[s.id] ?? [];
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: true });
+    if (imgs.length) {
+      texLoader.load(imgs[0].src, (t) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.flipY = false; // glTF UV convention
+        // cover-fit the image into the 16:10 screen
+        const sa = 4.4 / 2.75, ia = t.image.width / t.image.height;
+        if (ia > sa) { t.repeat.set(sa / ia, 1); t.offset.set((1 - sa / ia) / 2, 0); }
+        else { t.repeat.set(1, ia / sa); t.offset.set(0, (1 - ia / sa) / 2); }
+        mat.map = t; mat.needsUpdate = true;
+      });
+    } else {
+      mat.map = titleTexture(info.title, 'WORK INCOMING');
+    }
+    mat.color.setScalar(0.85);
+    s.mesh.material = mat;
+    scene.add(s.mesh); // re-parent into our scene (keeps world transform below)
+    s.mesh.matrixAutoUpdate = false;
+    s.title = info.title;
+    s.count = imgs.length;
+    s.center = new THREE.Box3().setFromObject(s.mesh).getCenter(new THREE.Vector3());
+    const nAttr = s.mesh.geometry.attributes.normal;
+    s.normal = new THREE.Vector3().fromBufferAttribute(nAttr, 0).transformDirection(s.mesh.matrixWorld);
+    // walker stops on the centre line, VIEW_DIST metres before the screen
+    s.stopZ = s.center.z + VIEW_DIST;
+    s.frame = Object.values(lineGroups).find((l) => l.name === `Frame_${s.id}`);
+    stops.push(s.stopZ);
+  }
+  const START_Z = floorBox.max.z - 3, END_Z = stops[stops.length - 1] - 6;
+
+  // --- post ---
+  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new BloomEffect({ intensity: 1.25, luminanceThreshold: 0.42, luminanceSmoothing: 0.25, mipmapBlur: true, radius: 0.7 });
+  const noise = new NoiseEffect({ blendFunction: BlendFunction.OVERLAY }); noise.blendMode.opacity.value = 0.22;
+  const vignette = new VignetteEffect({ darkness: 0.72, offset: 0.28 });
+  composer.addPass(new EffectPass(camera, bloom, noise, vignette));
+
+  function resize() {
+    const w = innerWidth, h = innerHeight;
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.fov = w / h < 1 ? 78 : 62;
+    camera.updateProjectionMatrix();
+    pointsMat.uniforms.uScale.value = h * dpr * 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.02;
+  }
+  resize();
+  addEventListener('resize', resize);
+
+  // --- walking ---
+  let z = START_Z, target = START_Z, lastInput = 0;
+  const clampZ = (v) => Math.min(START_Z, Math.max(END_Z, v));
+  function walk(dz) { target = clampZ(target - dz); lastInput = performance.now(); }
+  const onWheel = (e) => { if (!active) return; walk(e.deltaY * (e.deltaMode ? 0.6 : 0.012)); };
+  addEventListener('wheel', onWheel, { passive: true });
+  let touchY = null;
+  addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+  addEventListener('touchmove', (e) => { if (!active || touchY == null) return; const y = e.touches[0].clientY; walk((touchY - y) * 0.03); touchY = y; }, { passive: true });
+  addEventListener('keydown', (e) => {
+    if (!active) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') walk(2);
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') walk(-2);
+  });
+
+  const mouse = new THREE.Vector2(), look = new THREE.Vector2();
+  addEventListener('pointermove', (e) => { mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); });
+
+  // --- hover + click on screens ---
+  const ray = new THREE.Raycaster();
+  let hovered = null;
+  function pick() {
+    ray.setFromCamera(mouse, camera);
+    const hit = ray.intersectObjects(screens.map((s) => s.mesh))[0];
+    return hit && hit.distance < 30 ? screens.find((s) => s.mesh === hit.object) : null;
+  }
+
+  function nearest() {
+    let best = null, bd = Infinity;
+    for (const s of screens) { const d = Math.abs(z - s.stopZ); if (d < bd) { bd = d; best = s; } }
+    return { s: best, d: bd };
+  }
+
+  // --- labels that follow each screen ---
+  const labels = screens.map((s, i) => {
+    const el = document.createElement('div');
+    el.className = 'screen-label';
+    el.innerHTML = `<span>${String(i + 1).padStart(2, '0')}</span> ${s.title}<em>${s.count ? s.count + ' works' : 'soon'}</em>`;
+    document.getElementById('labels').append(el);
+    return el;
+  });
+  const tmp = new THREE.Vector3();
+
+  const clock = new THREE.Clock();
+  let active = false, raf, stopShown = null;
+  const lookAt = new THREE.Vector3(), lookAtSmooth = new THREE.Vector3(0, EYE, START_Z - 10);
+
+  function frame() {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const t = clock.elapsedTime;
+    pointsMat.uniforms.uTime.value = t;
+
+    // soft magnet: once input settles, ease into the closest stop if near
+    const { s: near, d } = nearest();
+    // (only once the walk has settled, so a long goTo isn't captured by stops it passes)
+    if (performance.now() - lastInput > 450 && Math.abs(target - z) < 0.6 && d < 3.2) target += (near.stopZ - target) * (1 - Math.exp(-dt * 2.5));
+    z += (target - z) * (1 - Math.exp(-dt * 3.2));
+
+    // gaze: straight ahead, turning toward a screen as you reach its stop
+    const w = THREE.MathUtils.smoothstep(4.5 - Math.abs(z - near.stopZ), 0, 3.5);
+    lookAt.set(0, EYE + 0.2, z - 12).lerp(tmp.copy(near.center), w * 0.85);
+    lookAtSmooth.lerp(lookAt, 1 - Math.exp(-dt * 4));
+    look.lerp(mouse, 1 - Math.exp(-dt * 3));
+    camera.position.set(Math.sin(t * 0.4) * 0.03 - look.x * 0.25, EYE + Math.sin(t * 0.9) * 0.015 + look.y * 0.1, z);
+    camera.lookAt(lookAtSmooth.x + look.x * 1.2, lookAtSmooth.y + look.y * 0.6, lookAtSmooth.z);
+
+    // hover state
+    const h = pick();
+    if (h !== hovered) {
+      hovered = h;
+      canvas.style.cursor = h ? 'pointer' : '';
+      onHover?.(h ? { id: h.id, title: h.title } : null);
+    }
+    for (const s of screens) {
+      const on = s === hovered || (s === near && w > 0.6);
+      s.mesh.material.color.setScalar(THREE.MathUtils.lerp(s.mesh.material.color.r, on ? 0.95 : 0.7, 1 - Math.exp(-dt * 6)));
+      if (s.frame) s.frame.material.opacity = THREE.MathUtils.lerp(s.frame.material.opacity, on ? 1 : 0.55, 1 - Math.exp(-dt * 6));
+    }
+    const atStop = w > 0.6 ? near : null;
+    if (atStop !== stopShown) { stopShown = atStop; onStop?.(atStop ? { id: atStop.id, title: atStop.title } : null); }
+
+    // labels under screens
+    screens.forEach((s, i) => {
+      tmp.copy(s.center); tmp.y -= 1.75;
+      const dist = camera.position.distanceTo(tmp);
+      tmp.project(camera);
+      const el = labels[i];
+      const visible = tmp.z < 1 && dist < 34;
+      el.style.opacity = visible ? Math.min(1, (34 - dist) / 10) * (s === hovered || s === atStop ? 1 : 0.6) : 0;
+      el.style.transform = `translate(${(tmp.x * 0.5 + 0.5) * innerWidth}px, ${(-tmp.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, 0)`;
+    });
+
+    composer.render(dt);
+  }
+
+  if (import.meta.env.DEV) window.__hall = { camera, screens, scene, stops };
+
+  return {
+    start() { if (active) return; active = true; clock.start(); frame(); },
+    pause() { active = false; cancelAnimationFrame(raf); },
+    resume() { if (!active) { active = true; clock.getDelta(); frame(); } },
+    hovered: () => hovered && { id: hovered.id, title: hovered.title },
+    goTo(id) { const s = screens.find((x) => x.id === id); if (s) { target = s.stopZ; lastInput = performance.now(); } },
+    stopFor(id) { return screens.find((x) => x.id === id); },
+    progress: () => (START_Z - z) / (START_Z - END_Z),
+    current: () => stopShown && { id: stopShown.id, title: stopShown.title },
+  };
+}
