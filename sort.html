@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sort — Fanverse / Blytz</title>
+<style>
+  :root { --bg:#0b0b0c; --fg:#ededed; --dim:#6b6b70; --fan:#3b5bff; --bly:#2bff7a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:13px/1.4 ui-monospace,"JetBrains Mono",Consolas,monospace; overflow:hidden; user-select:none; }
+  .side { position:fixed; top:0; bottom:0; width:22vw; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:14px; transition:background .15s; }
+  .side img { width:min(150px,14vw); border-radius:6px; }
+  .side b { letter-spacing:.2em; font-size:14px; }
+  .side span { color:var(--dim); }
+  .left { left:0; } .right { right:0; }
+  .left.hot { background:color-mix(in srgb,var(--fan) 22%,transparent); }
+  .right.hot { background:color-mix(in srgb,var(--bly) 16%,transparent); }
+  #stage { position:fixed; inset:0 22vw; display:grid; place-items:center; }
+  .card { position:absolute; width:min(46vw,520px); height:min(72vh,680px); border-radius:14px;
+    background:#151517 center/contain no-repeat; box-shadow:0 30px 80px #000a;
+    touch-action:none; cursor:grab; will-change:transform; }
+  .card.back { transform:scale(.94) translateY(18px); opacity:.5; pointer-events:none; }
+  .card.fly { transition:transform .35s ease-in, opacity .35s; }
+  .card.snap { transition:transform .25s cubic-bezier(.2,.9,.3,1.2); }
+  .stamp { position:absolute; top:22px; padding:6px 12px; border:2px solid; border-radius:6px;
+    font-weight:700; letter-spacing:.15em; opacity:0; }
+  .stamp.l { left:22px; color:var(--fan); } .stamp.r { right:22px; color:var(--bly); }
+  .stamp.u { left:50%; transform:translateX(-50%); color:var(--dim); }
+  #hud { position:fixed; left:0; right:0; bottom:18px; text-align:center; color:var(--dim); }
+  #hud kbd { color:var(--fg); border:1px solid #333; border-radius:4px; padding:1px 6px; }
+  #name { position:fixed; top:16px; left:0; right:0; text-align:center; color:var(--dim); }
+  #done { display:none; font-size:16px; text-align:center; }
+</style>
+</head>
+<body>
+  <div class="side left" id="L"><img src="/projects/logos/fanverse.png" alt="" /><b>← FANVERSE</b><span id="cL">0</span></div>
+  <div class="side right" id="R"><img src="/projects/logos/blytz.jpg" alt="" /><b>BLYTZ →</b><span id="cR">0</span></div>
+  <div id="name"></div>
+  <div id="stage"><div id="done">All sorted. <br><br><span style="color:var(--dim)">Fanverse <b id="dL"></b> · Blytz <b id="dR"></b> · Skipped <b id="dS"></b></span></div></div>
+  <div id="hud"><kbd>←</kbd> Fanverse &nbsp; <kbd>→</kbd> Blytz &nbsp; <kbd>↑</kbd> neither / skip &nbsp; <kbd>Z</kbd> undo &nbsp;·&nbsp; <span id="left">0</span> left</div>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+let queue = [], history = [], counts = {};
+const TARGET = { left: 'fanverse', right: 'blytz', up: 'skip' };
+
+async function load() {
+  const s = await (await fetch('/api/state')).json();
+  queue = s.unsorted;
+  counts = { fanverse: s.fanverse.length, blytz: s.blytz.length, skip: s.skip.length };
+  render();
+}
+
+function render() {
+  $('stage').querySelectorAll('.card').forEach((c) => c.remove());
+  $('cL').textContent = counts.fanverse; $('cR').textContent = counts.blytz;
+  $('left').textContent = queue.length;
+  $('name').textContent = queue[0] || '';
+  $('done').style.display = queue.length ? 'none' : 'block';
+  $('dL').textContent = counts.fanverse; $('dR').textContent = counts.blytz; $('dS').textContent = counts.skip;
+  if (queue[1]) $('stage').append(makeCard(queue[1], true));
+  if (queue[0]) $('stage').append(makeCard(queue[0], false));
+  if (queue[2]) new Image().src = '/raw/unsorted/' + queue[2];
+}
+
+function makeCard(file, back) {
+  const c = document.createElement('div');
+  c.className = 'card' + (back ? ' back' : '');
+  c.style.backgroundImage = `url("/raw/unsorted/${file}")`;
+  c.innerHTML = '<div class="stamp l">FANVERSE</div><div class="stamp r">BLYTZ</div><div class="stamp u">SKIP</div>';
+  if (!back) drag(c);
+  return c;
+}
+
+function drag(c) {
+  let sx, sy, dx = 0, dy = 0, on = false;
+  c.addEventListener('pointerdown', (e) => { on = true; sx = e.clientX; sy = e.clientY; c.setPointerCapture(e.pointerId); c.classList.remove('snap'); c.style.cursor = 'grabbing'; });
+  c.addEventListener('pointermove', (e) => {
+    if (!on) return;
+    dx = e.clientX - sx; dy = e.clientY - sy;
+    c.style.transform = `translate(${dx}px,${dy}px) rotate(${dx / 18}deg)`;
+    hint(c, dx, dy);
+  });
+  c.addEventListener('pointerup', () => {
+    on = false; c.style.cursor = '';
+    const dir = dx < -120 ? 'left' : dx > 120 ? 'right' : dy < -140 ? 'up' : null;
+    if (dir) send(dir, c);
+    else { c.classList.add('snap'); c.style.transform = ''; hint(c, 0, 0); }
+    dx = dy = 0;
+  });
+}
+
+function hint(c, dx, dy) {
+  const [l, r, u] = c.querySelectorAll('.stamp');
+  l.style.opacity = Math.min(1, Math.max(0, -dx / 120));
+  r.style.opacity = Math.min(1, Math.max(0, dx / 120));
+  u.style.opacity = Math.abs(dx) < 60 ? Math.min(1, Math.max(0, -dy / 140)) : 0;
+  $('L').classList.toggle('hot', dx < -60); $('R').classList.toggle('hot', dx > 60);
+}
+
+let busy = false;
+async function send(dir, card = $('stage').querySelector('.card:not(.back)')) {
+  if (busy || !queue.length || !card) return;
+  busy = true;
+  const file = queue[0], to = TARGET[dir];
+  const off = { left: 'translate(-120vw,0) rotate(-30deg)', right: 'translate(120vw,0) rotate(30deg)', up: 'translate(0,-120vh)' }[dir];
+  card.classList.add('fly'); card.style.transform = off; card.style.opacity = 0;
+  hint(card, dir === 'left' ? -200 : dir === 'right' ? 200 : 0, dir === 'up' ? -200 : 0);
+  const r = await fetch('/api/move', { method: 'POST', body: JSON.stringify({ file, from: 'unsorted', to }) });
+  await new Promise((ok) => setTimeout(ok, 200));
+  $('L').classList.remove('hot'); $('R').classList.remove('hot');
+  if (r.ok) { history.push({ file, to }); queue.shift(); counts[to]++; }
+  busy = false; render();
+}
+
+async function undo() {
+  const last = history.pop();
+  if (!last || busy) return;
+  const r = await fetch('/api/move', { method: 'POST', body: JSON.stringify({ file: last.file, from: last.to, to: 'unsorted' }) });
+  if (r.ok) { queue.unshift(last.file); counts[last.to]--; render(); }
+}
+
+addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') send('left');
+  else if (e.key === 'ArrowRight') send('right');
+  else if (e.key === 'ArrowUp') send('up');
+  else if (e.key.toLowerCase() === 'z' || e.key === 'Backspace') undo();
+});
+load();
+</script>
+</body>
+</html>
