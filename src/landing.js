@@ -1,14 +1,13 @@
-// Landing: the name's particles rest scattered as a drifting, breathing cloud; the cursor
-// gathers them back into ATHANG where it passes (exclusion-blended over the page).
+// Landing: name rendered as a drifting particle smoke; the cursor stirs and lights it
+// (serotonin.co-style: near-invisible at rest, exclusion-blended over the page).
 import * as THREE from 'three';
 
 const TRAIL = 24; // cursor history points that leave a lingering wake
 
 const vert = /* glsl */ `
-  uniform float uTime, uDpr, uReveal, uIdle;
+  uniform float uTime, uDpr, uReveal;
   uniform vec2 uRes;
-  uniform vec4 uTrail[${TRAIL}]; // xy = px position, z = strength (decays), w = birth time
-  uniform vec3 uCursor;           // xy = lagged cursor px, z = eased hover strength
+  uniform vec4 uTrail[${TRAIL}]; // xy = px position, z = strength, w = unused
   attribute vec2 aHome;
   attribute vec4 aSeed;
   varying float vA;
@@ -67,57 +66,30 @@ const vert = /* glsl */ `
   void main(){
     float t = uTime * 0.06 + aSeed.x * 0.4;
     float scale = 1.0 / 420.0;
-    bool dust = aSeed.w > 0.8;
+    // two octaves of drift; dust (aSeed.w > .8) drifts further than the name
+    float amp = mix(2.2, 26.0, step(0.8, aSeed.w)) * (0.6 + aSeed.y);
+    vec2 p = aHome;
+    p += curl(p * scale, t) * amp;
+    p += curl(p * scale * 3.1 + 7.0, t * 1.7) * amp * 0.35;
+    // intro: particles condense from a wide scatter
+    p = mix(aHome + (aSeed.zw - 0.5) * uRes * 1.6, p, uReveal);
 
-    // the name, held almost still (crisp target)
-    vec2 home = aHome + curl(aHome * scale * 3.0, t) * 1.2;
-
-    // resting state: free particles spread over the whole viewport (independent of the
-    // letters, so the cloud keeps no trace of their footprint), churned by 3 octaves of curl
-    float tc = uTime * 0.16 + aSeed.x * 3.0;
-    vec2 sc = vec2(fract(aSeed.z * 7.13 + aSeed.x), fract(aSeed.w * 5.71 + aSeed.y * 3.3)) * (uRes + 200.0) - 100.0;
-    sc += curl(sc / 300.0, tc) * 150.0 * (0.5 + aSeed.y);
-    sc += curl(sc / 110.0 + 7.0, tc * 2.3) * 48.0;
-    sc += curl(sc / 35.0 - 3.0, tc * 5.0) * 10.0;
-    // wrap around the edges (with a margin) so nothing piles up at a boundary
-    sc = mod(sc + 100.0, uRes + 200.0) - 100.0;
-    // idle: the cloud breathes (slow swell from the centre) and warps in soft waves
-    float breath = sin(uTime * 0.85);                 // ~7.4s cycle
-    sc = uRes * 0.5 + (sc - uRes * 0.5) * (1.0 + uIdle * 0.03 * breath);
-    float wob = 0.6 + 0.4 * sin(uTime * 0.31);
-    sc.x += uIdle * 14.0 * wob * sin(sc.y * 0.016 + uTime * 1.1);
-    sc.y += uIdle * 8.0 * sin(sc.x * 0.009 - uTime * 0.7 + aSeed.x * 0.6);
-
-    // cursor wake gathers letter particles back to their place in the name;
-    // measured at the home position so the revealed patch stays stable
-    float gather = 0.0;
+    float glow = 0.0;
     for (int i = 0; i < ${TRAIL}; i++) {
       vec4 tr = uTrail[i];
       if (tr.z < 0.001) continue;
-      vec2 d = aHome - tr.xy;
-      float r = 120.0 + 70.0 * tr.z;
-      // each particle answers a new trail point over its own 0.35-1.2s, so the name
-      // assembles progressively instead of snapping
-      float rise = smoothstep(0.0, mix(0.35, 1.2, aSeed.y), uTime - tr.w);
-      gather += exp(-dot(d, d) / (r * r)) * tr.z * rise;
+      vec2 d = p - tr.xy;
+      float r = 70.0 + 40.0 * tr.z;
+      float f = exp(-dot(d, d) / (r * r)) * tr.z;
+      vec2 n = d / (length(d) + 1.0);
+      p += (n * 14.0 + vec2(-n.y, n.x) * 26.0 * (aSeed.y - 0.5)) * f; // push + swirl
+      glow += f;
     }
-    // resting brush under the cursor: holds the reveal while hovering
-    vec2 dc = aHome - uCursor.xy;
-    gather += exp(-dot(dc, dc) / (165.0 * 165.0)) * uCursor.z * 1.15;
-    // each particle needs a slightly different pull, so edges of the reveal shimmer
-    float k = dust ? 0.0 : smoothstep(0.1 + 0.3 * aSeed.y, 0.85 + 0.3 * aSeed.y, gather);
-    // eased travel along a curved path: particles swirl in rather than sliding straight
-    float e = k * k * (3.0 - 2.0 * k);
-    vec2 path = home - sc;
-    vec2 p = mix(sc, home, e) + vec2(-path.y, path.x) * sin(e * 3.14159) * 0.22 * (aSeed.x - 0.5) * 2.0;
-    // intro: fade/drift in from further out
-    // (intro just fades in; see vA)
 
-    float base = (0.03 + 0.05 * aSeed.z) * (1.0 + uIdle * 0.45 * (breath * 0.5 + 0.5));
-    vA = (base + k * 0.32) * uReveal;
+    vA = (0.025 + 0.05 * aSeed.z) * uReveal + min(glow, 1.0) * 0.35;
     vec2 ndc = (p / uRes) * 2.0 - 1.0;
     gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
-    gl_PointSize = (1.0 + aSeed.y * 0.8 + k * 0.5) * uDpr;
+    gl_PointSize = (1.0 + aSeed.y * 0.8 + min(glow, 1.0) * 0.8) * uDpr;
   }
 `;
 
@@ -173,8 +145,7 @@ export async function createLanding(canvas) {
 
   const trail = Array.from({ length: TRAIL }, () => new THREE.Vector4());
   const uniforms = {
-    uTime: { value: 0 }, uDpr: { value: dpr }, uReveal: { value: 0 }, uIdle: { value: 0 },
-    uCursor: { value: new THREE.Vector3(-9999, -9999, 0) },
+    uTime: { value: 0 }, uDpr: { value: dpr }, uReveal: { value: 0 },
     uRes: { value: new THREE.Vector2() }, uTrail: { value: trail },
   };
   const geo = new THREE.BufferGeometry();
@@ -206,19 +177,13 @@ export async function createLanding(canvas) {
   addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(build, 150); });
 
   // cursor wake: push a new point every ~16px of travel, older points fade
-  let head = 0, last = null, lastMove = 0, hovering = false;
-  const aim = { x: -9999, y: -9999 };
-  document.addEventListener('pointerleave', () => { hovering = false; });
-  addEventListener('blur', () => { hovering = false; });
+  let head = 0, last = null;
   addEventListener('pointermove', (e) => {
     const x = e.clientX, y = e.clientY;
-    aim.x = x; aim.y = y;
-    if (!hovering) { hovering = true; if (uniforms.uCursor.value.z < 0.05) uniforms.uCursor.value.set(x, y, uniforms.uCursor.value.z); }
     if (last && Math.hypot(x - last.x, y - last.y) < 16) return;
     const speed = last ? Math.min(Math.hypot(x - last.x, y - last.y) / 60, 1) : 0.5;
     last = { x, y };
-    trail[head].set(x, y, 0.35 + speed * 0.65, uniforms.uTime.value);
-    lastMove = performance.now();
+    trail[head].set(x, y, 0.35 + speed * 0.65, 0);
     head = (head + 1) % TRAIL;
   });
 
@@ -231,15 +196,7 @@ export async function createLanding(canvas) {
     // wall-clock based so a throttled tab still finishes the intro; ease-out cubic
     const r = Math.min(1, clock.elapsedTime / 2.2);
     uniforms.uReveal.value = 1 - Math.pow(1 - r, 3);
-    // idle eases in ~1.2s after the cursor stops, and out quickly when it moves
-    const idle = performance.now() - lastMove > 1200 ? 1 : 0;
-    // brush lags the pointer (~0.2s) and fades in/out, so nothing snaps
-    const cur = uniforms.uCursor.value;
-    cur.x += (aim.x - cur.x) * (1 - Math.exp(-dt * 5));
-    cur.y += (aim.y - cur.y) * (1 - Math.exp(-dt * 5));
-    cur.z += ((hovering ? 1 : 0) - cur.z) * (1 - Math.exp(-dt * (hovering ? 1.6 : 1.1)));
-    uniforms.uIdle.value += (idle - uniforms.uIdle.value) * (1 - Math.exp(-dt * (idle ? 0.8 : 4)));
-    for (const p of trail) p.z *= Math.pow(0.6, dt); // ~1.4s half-life: covers the staggered rise, then lets go gently
+    for (const p of trail) p.z *= Math.pow(0.25, dt); // ~0.5s half-life wake
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
   }
