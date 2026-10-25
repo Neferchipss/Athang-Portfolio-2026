@@ -1,13 +1,18 @@
 // Landing: name rendered as a drifting particle smoke; the cursor stirs and lights it
 // (serotonin.co-style: near-invisible at rest, exclusion-blended over the page).
+// Touch has its own vocabulary: a wider thumb wake, tap = shockwave ring, press-and-hold = a
+// glowing vortex under the thumb, and a phantom finger that drifts through the name while idle.
 import * as THREE from 'three';
 
 const TRAIL = 24; // cursor history points that leave a lingering wake
+const RIPPLES = 4; // concurrent tap shockwaves
 
 const vert = /* glsl */ `
-  uniform float uTime, uDpr, uReveal;
+  uniform float uTime, uDpr, uReveal, uReach;
   uniform vec2 uRes;
   uniform vec4 uTrail[${TRAIL}]; // xy = px position, z = strength, w = unused
+  uniform vec4 uRipple[${RIPPLES}]; // xy = px origin, z = start time, w = strength
+  uniform vec4 uHold; // xy = px thumb position, z = strength (eases in while pressed)
   attribute vec2 aHome;
   attribute vec4 aSeed;
   varying float vA;
@@ -79,11 +84,35 @@ const vert = /* glsl */ `
       vec4 tr = uTrail[i];
       if (tr.z < 0.001) continue;
       vec2 d = p - tr.xy;
-      float r = 70.0 + 40.0 * tr.z;
+      float r = (70.0 + 40.0 * tr.z) * uReach;
       float f = exp(-dot(d, d) / (r * r)) * tr.z;
       vec2 n = d / (length(d) + 1.0);
       p += (n * 14.0 + vec2(-n.y, n.x) * 26.0 * (aSeed.y - 0.5)) * f; // push + swirl
       glow += f;
+    }
+
+    // tap shockwave: a ring racing outward that shoves and lights what it crosses
+    for (int i = 0; i < ${RIPPLES}; i++) {
+      vec4 rp = uRipple[i];
+      float age = uTime - rp.z;
+      if (rp.w < 0.001 || age < 0.0 || age > 2.0) continue;
+      vec2 d = p - rp.xy;
+      float dist = length(d);
+      float ring = age * 760.0;
+      float f = exp(-pow((dist - ring) / 46.0, 2.0)) * rp.w * exp(-age * 1.7);
+      p += d / (dist + 1.0) * 34.0 * f;
+      glow += f * 1.3;
+    }
+
+    // press and hold: particles spiral around the thumb and brighten
+    if (uHold.z > 0.001) {
+      vec2 d = p - uHold.xy;
+      float dist = length(d);
+      float f = exp(-dist * dist / 22000.0) * uHold.z;
+      vec2 n = d / (dist + 1.0);
+      float spin = uTime * (1.4 + aSeed.y) + aSeed.x * 6.283;
+      p += vec2(-n.y, n.x) * 38.0 * f - n * 18.0 * f + vec2(cos(spin), sin(spin)) * 6.0 * f;
+      glow += f * 1.1;
     }
 
     vA = (0.025 + 0.05 * aSeed.z) * uReveal + min(glow, 1.0) * 0.35;
@@ -103,7 +132,7 @@ const frag = /* glsl */ `
 `;
 
 // Sample the name from a 2D canvas into particle home positions (screen px).
-function sampleText(lines, w, h, count) {
+function sampleText(lines, w, h, count, cy = 0.5) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
@@ -114,7 +143,7 @@ function sampleText(lines, w, h, count) {
   const longest = Math.max(...lines.map((l) => g.measureText(l).width));
   const size = Math.min((w * 0.72) / longest * 100, (h * 0.5) / lines.length);
   g.font = `400 ${size}px Anton, Impact, sans-serif`;
-  lines.forEach((s, i) => g.fillText(s, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.02));
+  lines.forEach((s, i) => g.fillText(s, w / 2, h * cy + (i - (lines.length - 1) / 2) * size * 1.02));
   const data = g.getImageData(0, 0, w, h).data;
   const hits = [];
   for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) if (data[(y * w + x) * 4] > 128) hits.push(x, y);
@@ -144,9 +173,11 @@ export async function createLanding(canvas) {
   const COUNT = mobile ? 50000 : 110000;
 
   const trail = Array.from({ length: TRAIL }, () => new THREE.Vector4());
+  const ripples = Array.from({ length: RIPPLES }, () => new THREE.Vector4());
+  const hold = new THREE.Vector4();
   const uniforms = {
-    uTime: { value: 0 }, uDpr: { value: dpr }, uReveal: { value: 0 },
-    uRes: { value: new THREE.Vector2() }, uTrail: { value: trail },
+    uTime: { value: 0 }, uDpr: { value: dpr }, uReveal: { value: 0 }, uReach: { value: 1 },
+    uRes: { value: new THREE.Vector2() }, uTrail: { value: trail }, uRipple: { value: ripples }, uHold: { value: hold },
   };
   const geo = new THREE.BufferGeometry();
   const mat = new THREE.ShaderMaterial({
@@ -161,7 +192,8 @@ export async function createLanding(canvas) {
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h);
     uniforms.uRes.value.set(w, h);
-    const { homes, dust } = sampleText(['ATHANG'], w, h, COUNT);
+    // portrait touch screens: lift the name clear of the thumb-zone project list
+    const { homes, dust } = sampleText(['ATHANG'], w, h, COUNT, mobile && h > w ? 0.4 : 0.5);
     const seeds = new Float32Array(COUNT * 4);
     for (let i = 0; i < COUNT; i++) {
       seeds[i * 4] = Math.random(); seeds[i * 4 + 1] = Math.random(); seeds[i * 4 + 2] = Math.random();
@@ -178,14 +210,58 @@ export async function createLanding(canvas) {
 
   // cursor wake: push a new point every ~16px of travel, older points fade
   let head = 0, last = null;
-  addEventListener('pointermove', (e) => {
-    const x = e.clientX, y = e.clientY;
+  function wake(x, y, boost = 1) {
     if (last && Math.hypot(x - last.x, y - last.y) < 16) return;
     const speed = last ? Math.min(Math.hypot(x - last.x, y - last.y) / 60, 1) : 0.5;
     last = { x, y };
-    trail[head].set(x, y, 0.35 + speed * 0.65, 0);
+    trail[head].set(x, y, Math.min(1, (0.35 + speed * 0.65) * boost), 0);
     head = (head + 1) % TRAIL;
-  });
+  }
+
+  // touch: thumb-sized wake, tap rings, hold vortex
+  let rip = 0, touch = null, lastTouch = -1e9;
+  const onDown = (e) => {
+    if (e.pointerType !== 'touch' || !e.isPrimary) return;
+    touch = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: 0 };
+    last = null;
+    uniforms.uReach.value = 1.35;
+  };
+  const onMove = (e) => {
+    if (e.pointerType !== 'touch') { wake(e.clientX, e.clientY); return; }
+    if (!touch || !e.isPrimary) return;
+    touch.moved = Math.max(touch.moved, Math.hypot(e.clientX - touch.x0, e.clientY - touch.y0));
+    touch.x = e.clientX; touch.y = e.clientY;
+    wake(e.clientX, e.clientY, 1.1);
+  };
+  const onUp = (e) => {
+    if (!touch || !e.isPrimary) return;
+    if (touch.moved < 12 && performance.now() - touch.t0 < 350) {
+      ripples[rip].set(touch.x, touch.y, uniforms.uTime.value, 1);
+      rip = (rip + 1) % RIPPLES;
+      navigator.vibrate?.(8);
+    }
+    touch = null;
+    lastTouch = performance.now();
+  };
+  addEventListener('pointerdown', onDown);
+  addEventListener('pointermove', onMove);
+  addEventListener('pointerup', onUp);
+  addEventListener('pointercancel', onUp);
+
+  // phantom finger: with no hover to discover the name, touch screens get a slow idle sweep through it
+  let ghostT = 0;
+  function ghost(dt) {
+    if (!mobile || touch || performance.now() - lastTouch < 2500) return;
+    ghostT += dt;
+    const w = innerWidth, h = innerHeight;
+    const x = w * (0.5 + 0.36 * Math.sin(ghostT * 0.55));
+    const y = h * ((h > w ? 0.4 : 0.5) + 0.07 * Math.sin(ghostT * 1.3));
+    if (!last || Math.hypot(x - last.x, y - last.y) >= 16) {
+      last = { x, y };
+      trail[head].set(x, y, 0.45, 0);
+      head = (head + 1) % TRAIL;
+    }
+  }
 
   const clock = new THREE.Clock();
   let running = true, raf;
@@ -197,12 +273,23 @@ export async function createLanding(canvas) {
     const r = Math.min(1, clock.elapsedTime / 2.2);
     uniforms.uReveal.value = 1 - Math.pow(1 - r, 3);
     for (const p of trail) p.z *= Math.pow(0.25, dt); // ~0.5s half-life wake
+    // hold builds only once the thumb stays put for a beat, so taps and drags don't trigger it
+    const holding = touch && touch.moved < 24 && performance.now() - touch.t0 > 220;
+    if (touch) hold.set(touch.x, touch.y, hold.z, 0);
+    hold.z += ((holding ? 1 : 0) - hold.z) * (1 - Math.exp(-dt * (holding ? 2.5 : 5)));
+    if (!touch) uniforms.uReach.value += (1 - uniforms.uReach.value) * (1 - Math.exp(-dt * 2));
+    ghost(dt);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
   }
   frame();
 
   return {
-    dispose() { running = false; cancelAnimationFrame(raf); geo.dispose(); mat.dispose(); renderer.dispose(); },
+    dispose() {
+      running = false; cancelAnimationFrame(raf);
+      removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove);
+      removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp);
+      geo.dispose(); mat.dispose(); renderer.dispose();
+    },
   };
 }

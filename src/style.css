@@ -34,6 +34,21 @@ a, button { color: inherit; font: inherit; text-decoration: none; background: no
   .enter { right: 16px; bottom: 16px; }
   .index { bottom: 56px; }
 }
+/* touch: 44px tap targets, project index in thumb reach, swipe handle bottom-centre */
+body.touch #landing { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+body.touch .top nav a { padding: 8px 0 8px 16px; }
+body.touch .intro { top: 12vh; }
+body.touch .index { bottom: 112px; }
+body.touch .index button { display: block; min-height: 44px; padding: 0 24px 0 0; font-size: 13px; letter-spacing: .06em; }
+body.touch .enter { left: 50%; right: auto; bottom: 22px; transform: translateX(-50%); min-height: 56px; padding: 26px 28px 0;
+  color: var(--fg); letter-spacing: .2em; font-size: 11px; white-space: nowrap; }
+body.touch .enter::before { content: ''; position: absolute; left: 50%; top: 4px; width: 44px; height: 3px; border-radius: 3px;
+  background: var(--fg); transform: translateX(-50%); animation: nudge 1.8s ease-in-out infinite; }
+@keyframes nudge { 0%, 100% { transform: translate(-50%, 6px); opacity: .45; } 50% { transform: translate(-50%, -4px); opacity: 1; } }
+body.touch #hud .contact, body.touch #hud .mark { padding: 12px 0; }
+body.touch .prompt { padding: 12px 16px; bottom: 76px; }
+body.touch .g-close { padding: 12px 0 12px 16px; }
+
 @media (prefers-reduced-motion: reduce) {
   #particles { display: none; }
 }
@@ -90,7 +105,11 @@ body.in-hall #hud { opacity: 1; }
 
 @media (max-width: 760px) {
   #hud { padding: 20px 16px; }
-  #hud .projects { display: none; }
+  /* project jumps as a swipeable chip row under the header */
+  #hud .projects { position: absolute; top: 56px; left: 0; right: 0; gap: 22px; padding: 0 16px; font-size: 11px;
+    overflow-x: auto; scrollbar-width: none; -webkit-mask: linear-gradient(90deg, #000 85%, transparent); }
+  #hud .projects::-webkit-scrollbar { display: none; }
+  #hud .projects button { flex: none; min-height: 40px; }
   .progress { left: 16px; right: 16px; }
   #gallery { padding: 20px 16px; }
 }

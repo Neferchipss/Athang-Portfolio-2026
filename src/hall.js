@@ -131,9 +131,9 @@ function artBounds(img) {
   return { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
 }
 
-// Logo card: the logo on its own background colour (sampled from the corner), framed in the
-// project colour. Without `fill` the whole image is contain-fit, so full-bleed logos like Vaani's fill the screen.
-function logoTexture(img, { color, fill }) {
+// Logo card: the logo on its own background colour (sampled from the corner).
+// Without `fill` the whole image is contain-fit, so full-bleed logos like Vaani's fill the screen.
+function logoTexture(img, { fill }) {
   const cv = document.createElement('canvas');
   cv.width = 1024; cv.height = 640;
   const g = cv.getContext('2d');
@@ -145,12 +145,40 @@ function logoTexture(img, { color, fill }) {
   const k = fill ? Math.min(1024 * fill / src.w, 640 * fill / src.h) : Math.min(1024 / src.w, 640 / src.h) * (a > 128 ? 1 : 0.8);
   const w = src.w * k, h = src.h * k;
   g.drawImage(img, src.x, src.y, src.w, src.h, (1024 - w) / 2, (640 - h) / 2, w, h);
-  g.strokeStyle = color; g.lineWidth = 18;
-  g.strokeRect(9, 9, 1024 - 18, 640 - 18);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.flipY = false; // glTF UV convention
   return t;
+}
+
+// Soft rectangular falloff for the halo behind each screen
+let haloTex;
+function haloTexture() {
+  if (haloTex) return haloTex;
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 340;
+  const g = cv.getContext('2d');
+  g.shadowColor = '#fff'; g.shadowBlur = 60; g.fillStyle = '#fff';
+  g.fillRect(100, 100, 312, 140);
+  haloTex = new THREE.CanvasTexture(cv);
+  return haloTex;
+}
+
+// Glowing border in the project colour: an over-bright rim the bloom picks up, plus a halo behind.
+// Screen planes are 4.4 x 2.75 in local XY, facing +Z.
+const SW = 2.2, SH = 1.375, RIM = 0.06;
+function screenGlow(color) {
+  const ring = new THREE.Shape([[-SW - RIM, -SH - RIM], [SW + RIM, -SH - RIM], [SW + RIM, SH + RIM], [-SW - RIM, SH + RIM]].map(([x, y]) => new THREE.Vector2(x, y)));
+  ring.holes.push(new THREE.Path([[-SW, -SH], [-SW, SH], [SW, SH], [SW, -SH]].map(([x, y]) => new THREE.Vector2(x, y))));
+  const base = new THREE.Color(color);
+  const rim = new THREE.Mesh(new THREE.ShapeGeometry(ring), new THREE.MeshBasicMaterial({ color: base.clone(), toneMapped: false, fog: true }));
+  rim.position.z = 0.01;
+  // sized so the texture's solid core (312x140 of 512x340) sits under the screen and its blur spills past the rim
+  const halo = new THREE.Mesh(new THREE.PlaneGeometry(SW * 2 * 1.64, SH * 2 * 2.43), new THREE.MeshBasicMaterial({
+    map: haloTexture(), color: base.clone(), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: true,
+  }));
+  halo.position.z = -0.03;
+  return { rim, halo, base };
 }
 
 export async function createHall(canvas, { onHover, onStop } = {}) {
@@ -261,6 +289,9 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     s.stopZ = s.center.z + VIEW_DIST;
     s.frame = Object.values(lineGroups).find((l) => l.name === `Frame_${s.id}`);
     s.frame?.material.color.set(info.color);
+    s.glow = screenGlow(info.color);
+    s.glow.level = 1.8;
+    s.mesh.add(s.glow.rim, s.glow.halo);
     stops.push(s.stopZ);
   }
   const START_Z = floorBox.max.z - 3, END_Z = stops[stops.length - 1] - 6;
@@ -291,24 +322,38 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
   function walk(dz) { target = clampZ(target - dz); lastInput = performance.now(); }
   const onWheel = (e) => { if (!active) return; walk(e.deltaY * (e.deltaMode ? 0.6 : 0.012)); };
   addEventListener('wheel', onWheel, { passive: true });
-  let touchY = null;
-  addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
-  addEventListener('touchmove', (e) => { if (!active || touchY == null) return; const y = e.touches[0].clientY; walk((touchY - y) * 0.03); touchY = y; }, { passive: true });
+  // swipe walks; a flick keeps gliding in proportion to its speed
+  let touchY = null, touchV = 0, touchT = 0;
+  addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; touchV = 0; touchT = performance.now(); }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    if (!active || touchY == null) return;
+    const y = e.touches[0].clientY, now = performance.now();
+    walk((touchY - y) * 0.03);
+    touchV = THREE.MathUtils.lerp(touchV, (touchY - y) / Math.max(1, now - touchT), 0.5);
+    touchY = y; touchT = now;
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (active && touchY != null && performance.now() - touchT < 80) walk(THREE.MathUtils.clamp(touchV * 9, -14, 14));
+    touchY = null;
+  }, { passive: true });
   addEventListener('keydown', (e) => {
     if (!active) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') walk(2);
     if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') walk(-2);
   });
 
+  // mouse drives hover + a little look-around; touch has neither (a swipe walks instead)
+  const coarse = matchMedia('(pointer: coarse)').matches;
   const mouse = new THREE.Vector2(), look = new THREE.Vector2();
-  addEventListener('pointermove', (e) => { mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); });
+  const ndc = (x, y, v = new THREE.Vector2()) => v.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+  addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') ndc(e.clientX, e.clientY, mouse); });
 
   // --- hover + click on screens ---
   const ray = new THREE.Raycaster();
   let hovered = null;
-  function pick() {
-    ray.setFromCamera(mouse, camera);
-    const hit = ray.intersectObjects(screens.map((s) => s.mesh))[0];
+  function pick(at = mouse) {
+    ray.setFromCamera(at, camera);
+    const hit = ray.intersectObjects(screens.map((s) => s.mesh), false)[0];
     return hit && hit.distance < 30 ? screens.find((s) => s.mesh === hit.object) : null;
   }
 
@@ -353,7 +398,7 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     camera.lookAt(lookAtSmooth.x + look.x * 1.2, lookAtSmooth.y + look.y * 0.6, lookAtSmooth.z);
 
     // hover state
-    const h = pick();
+    const h = coarse ? null : pick();
     if (h !== hovered) {
       hovered = h;
       canvas.style.cursor = h ? 'pointer' : '';
@@ -362,6 +407,9 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     for (const s of screens) {
       const on = s === hovered || (s === near && w > 0.6);
       s.mesh.material.color.setScalar(THREE.MathUtils.lerp(s.mesh.material.color.r, on ? 0.95 : 0.7, 1 - Math.exp(-dt * 6)));
+      s.glow.level = THREE.MathUtils.lerp(s.glow.level, on ? 4 : 1.8, 1 - Math.exp(-dt * 5));
+      s.glow.rim.material.color.copy(s.glow.base).multiplyScalar(s.glow.level * (1 + 0.06 * Math.sin(t * 2.2 + s.center.z)));
+      s.glow.halo.material.opacity = s.glow.level * 0.12;
       if (s.frame) s.frame.material.opacity = THREE.MathUtils.lerp(s.frame.material.opacity, on ? 1 : 0.55, 1 - Math.exp(-dt * 6));
     }
     const atStop = w > 0.6 ? near : null;
@@ -388,6 +436,7 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     pause() { active = false; cancelAnimationFrame(raf); },
     resume() { if (!active) { active = true; clock.getDelta(); frame(); } },
     hovered: () => hovered && { id: hovered.id, title: hovered.title },
+    screenAt(x, y) { const s = pick(ndc(x, y)); return s && { id: s.id, title: s.title }; },
     goTo(id) { const s = screens.find((x) => x.id === id); if (s) { target = s.stopZ; lastInput = performance.now(); } },
     stopFor(id) { return screens.find((x) => x.id === id); },
     progress: () => (START_Z - z) / (START_Z - END_Z),
