@@ -13,7 +13,7 @@ const navButtons = [...document.querySelectorAll('#hud [data-go]')];
 let gallery;
 
 const hallReady = (async () => {
-  const manifest = await fetch('/media/manifest.json').then((r) => r.json());
+  const manifest = await fetch('media/manifest.json').then((r) => r.json());
   gallery = createGallery($('#gallery'), manifest, { onClose: () => hall.resume() });
   const hall = await createHall($('#hall'), {
     onStop(s) {

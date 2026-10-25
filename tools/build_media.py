@@ -37,7 +37,7 @@ for pid in PROJECTS:
             save(im, bp, 1800)
             save(im, sp, 640)
         w, h = Image.open(bp).size
-        items.append({'src': f'/media/{pid}/{big}', 'thumb': f'/media/{pid}/{small}', 'w': w, 'h': h})
+        items.append({'src': f'media/{pid}/{big}', 'thumb': f'media/{pid}/{small}', 'w': w, 'h': h})
     # drop outputs whose source was moved away (e.g. re-sorted)
     for f in os.listdir(out_dir):
         if f not in keep:

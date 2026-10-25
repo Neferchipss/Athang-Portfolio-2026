@@ -50,6 +50,7 @@ function sorterApi() {
 }
 
 export default defineConfig({
+  base: './', // relative URLs: works at / locally and under /Athang-Portfolio-2026/ on Pages
   plugins: [sorterApi()],
   server: { port: 5180 },
   build: {
