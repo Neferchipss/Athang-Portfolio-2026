@@ -20,9 +20,12 @@ export function scramble(el, { delay = 0, speed = 28 } = {}) {
   });
 }
 
+// resolves once every element has settled
 export function scrambleAll(root = document) {
-  root.querySelectorAll('[data-scramble]').forEach((el, i) => {
-    scramble(el, { delay: 120 + i * 70, speed: el.textContent.length > 40 ? 6 : 28 });
-    el.addEventListener('mouseenter', () => scramble(el, { speed: 18 }));
-  });
+  const touch = matchMedia('(pointer: coarse)').matches;
+  return Promise.all([...root.querySelectorAll('[data-scramble]')].map((el, i) => {
+    // hover re-scramble is mouse-only: taps fire a compat mouseenter, and touch text is split for textwave.js
+    if (!touch) el.addEventListener('mouseenter', () => scramble(el, { speed: 18 }));
+    return scramble(el, { delay: 120 + i * 70, speed: el.textContent.length > 40 ? 6 : 28 });
+  }));
 }

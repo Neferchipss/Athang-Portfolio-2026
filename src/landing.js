@@ -162,7 +162,7 @@ function sampleText(lines, w, h, count, cy = 0.5) {
   return { homes: out, dust };
 }
 
-export async function createLanding(canvas) {
+export async function createLanding(canvas, { onTap } = {}) {
   await document.fonts.load('400 100px Anton').catch(() => {});
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
   const dpr = Math.min(devicePixelRatio, 2);
@@ -236,9 +236,9 @@ export async function createLanding(canvas) {
   const onUp = (e) => {
     if (!touch || !e.isPrimary) return;
     if (touch.moved < 12 && performance.now() - touch.t0 < 350) {
-      ripples[rip].set(touch.x, touch.y, uniforms.uTime.value, 1);
-      rip = (rip + 1) % RIPPLES;
+      ripple(touch.x, touch.y, 1);
       navigator.vibrate?.(8);
+      onTap?.(touch.x, touch.y);
     }
     touch = null;
     lastTouch = performance.now();
@@ -248,17 +248,22 @@ export async function createLanding(canvas) {
   addEventListener('pointerup', onUp);
   addEventListener('pointercancel', onUp);
 
+  function ripple(x, y, s) {
+    ripples[rip].set(x, y, uniforms.uTime.value, s);
+    rip = (rip + 1) % RIPPLES;
+  }
+
   // phantom finger: with no hover to discover the name, touch screens get a slow idle sweep through it
   let ghostT = 0;
   function ghost(dt) {
     if (!mobile || touch || performance.now() - lastTouch < 2500) return;
     ghostT += dt;
     const w = innerWidth, h = innerHeight;
-    const x = w * (0.5 + 0.36 * Math.sin(ghostT * 0.55));
-    const y = h * ((h > w ? 0.4 : 0.5) + 0.07 * Math.sin(ghostT * 1.3));
+    const x = w * (0.5 + 0.36 * Math.sin(ghostT * 0.25));
+    const y = h * ((h > w ? 0.4 : 0.5) + 0.07 * Math.sin(ghostT * 0.6));
     if (!last || Math.hypot(x - last.x, y - last.y) >= 16) {
       last = { x, y };
-      trail[head].set(x, y, 0.45, 0);
+      trail[head].set(x, y, 0.22, 0);
       head = (head + 1) % TRAIL;
     }
   }
@@ -285,6 +290,9 @@ export async function createLanding(canvas) {
   frame();
 
   return {
+    ripple,
+    idleFor: () => (touch ? 0 : performance.now() - lastTouch),
+    nameCenter: () => ({ x: innerWidth / 2, y: innerHeight * (mobile && innerHeight > innerWidth ? 0.4 : 0.5) }),
     dispose() {
       running = false; cancelAnimationFrame(raf);
       removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove);

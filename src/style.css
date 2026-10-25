@@ -49,6 +49,9 @@ body.touch #hud .contact, body.touch #hud .mark { padding: 12px 0; }
 body.touch .prompt { padding: 12px 16px; bottom: 76px; }
 body.touch .g-close { padding: 12px 0 12px 16px; }
 
+.tw-word { display: inline-block; white-space: nowrap; }
+.tw-ch { display: inline-block; will-change: transform; }
+
 @media (prefers-reduced-motion: reduce) {
   #particles { display: none; }
 }

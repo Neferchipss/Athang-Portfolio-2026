@@ -2,6 +2,7 @@ import { createLanding } from './landing.js';
 import { scrambleAll, scramble } from './scramble.js';
 import { createHall, PROJECTS } from './hall.js';
 import { createGallery } from './gallery.js';
+import { createTextWave } from './textwave.js';
 
 // touch devices get their own copy + controls (see body.touch in style.css)
 const touchUI = matchMedia('(pointer: coarse)').matches;
@@ -11,8 +12,23 @@ if (touchUI) {
   document.querySelector('.prompt .k').textContent = 'TAP';
   document.querySelector('.hint').textContent = 'SWIPE TO WALK · TAP A SCREEN TO OPEN';
 }
-scrambleAll();
-const landingReady = createLanding(document.getElementById('particles'));
+const scrambled = scrambleAll();
+let textWave;
+const landingReady = createLanding(document.getElementById('particles'), { onTap: (x, y) => textWave?.emit(x, y) });
+
+// touch hint: the page text ripples with every tap, and while idle a soft pulse rings out of the name
+if (touchUI && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  Promise.all([scrambled, landingReady]).then(([, landing]) => {
+    textWave = createTextWave([...document.querySelectorAll('#landing [data-scramble]')]);
+    const pulse = setInterval(() => {
+      if (entered) { clearInterval(pulse); textWave.dispose(); return; }
+      if (landing.idleFor() < 3500) return;
+      const c = landing.nameCenter();
+      landing.ripple(c.x, c.y, 0.22);
+      textWave.emit(c.x, c.y, 0.7);
+    }, 4200);
+  });
+}
 
 // the hall loads behind the landing so entering is instant
 const $ = (s) => document.querySelector(s);
