@@ -1,6 +1,5 @@
 // The gallery hall: Blender geometry (public/models/hall.glb) re-drawn as white edge lines
 // + point clouds (after the reference), walked by scroll, with 5 clickable project screens.
-// Visitors come from public/models/figures.glb (tools/build_figures.py), sampled as points.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
@@ -26,7 +25,7 @@ const LOOK = {
   Ceiling: { density: 3, lines: 0.42 },
   Benches: { density: 50, lines: 0.75 },
   Pendants: { density: 60, lines: 0.35 },
-  Figures: { density: 2200, lines: 0.0, drip: true },
+  Figures: { density: 1300, lines: 0.0, drip: true },
   Frame: { density: 40, lines: 0.8 },
 };
 const EYE = 1.7;
@@ -41,9 +40,9 @@ const pointsVert = /* glsl */ `
     vec3 p = position;
     float a = 0.35 + 0.65 * fract(aSeed * 13.7);
     // dripping particles: a share of each figure's points slides down and fades
-    if (aDrip > 0.5 && fract(aSeed * 7.3) > 0.85) {
+    if (aDrip > 0.5 && fract(aSeed * 7.3) > 0.55) {
       float k = fract(uTime * (0.05 + 0.08 * fract(aSeed * 3.1)) + aSeed);
-      p.y -= k * 0.9;
+      p.y -= k * 1.6;
       a *= 1.0 - k;
     }
     a *= 0.75 + 0.25 * sin(uTime * (1.0 + 3.0 * fract(aSeed * 5.0)) + aSeed * 40.0); // twinkle
@@ -183,9 +182,8 @@ function screenGlow(color) {
 
 export async function createHall(canvas, { onHover, onStop } = {}) {
   const loader = new GLTFLoader();
-  const [gltf, figures, manifest] = await Promise.all([
+  const [gltf, manifest] = await Promise.all([
     loader.loadAsync('models/hall.glb'),
-    loader.loadAsync('models/figures.glb'),
     fetch('media/manifest.json').then((r) => r.json()),
   ]);
 
@@ -199,8 +197,6 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
   const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 200);
 
   const root = gltf.scene;
-  root.getObjectByName('Figures')?.removeFromParent(); // the old box-people
-  root.add(figures.scene);
   root.updateMatrixWorld(true);
   const pointsMat = new THREE.ShaderMaterial({
     vertexShader: pointsVert, fragmentShader: pointsFrag,
