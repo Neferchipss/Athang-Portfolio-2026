@@ -1,5 +1,6 @@
 // The gallery hall: Blender geometry (public/models/hall.glb) re-drawn as white edge lines
 // + point clouds (after the reference), walked by scroll, with 5 clickable project screens.
+// Visitors come from public/models/figures.glb (tools/build_figures.py), sampled as points.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
@@ -8,11 +9,12 @@ import { EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect, No
   BlendFunction } from 'postprocessing';
 
 export const PROJECTS = [
-  { id: 'fanverse', title: 'FANVERSE' },
-  { id: 'blytz', title: 'BLYTZ' },
-  { id: 'vaani', title: 'VAANI' },
-  { id: 'np', title: 'NATIONAL PERMIT' },
-  { id: 'personal', title: 'PERSONAL' },
+  // color: screen border + frame lines; fill: trim the logo to its artwork and fit it to this share of the screen
+  { id: 'fanverse', title: 'FANVERSE', logo: 'projects/logos/fanverse.png', color: '#3d3dff', fill: 0.86 },
+  { id: 'blytz', title: 'BLYTZ', logo: 'projects/logos/blytz.jpg', color: '#00f582', fill: 0.74 },
+  { id: 'vaani', title: 'VAANI', logo: 'projects/logos/vaani.png', color: '#ec522c' },
+  { id: 'np', title: 'NATIONAL PERMIT', logo: 'projects/logos/np-logo-whatsapp.jpg', color: '#ffffff' },
+  { id: 'personal', title: 'PERSONAL', color: '#ffffff' },
 ];
 
 // points per m² of surface, and line opacity, per Blender object
@@ -24,7 +26,7 @@ const LOOK = {
   Ceiling: { density: 3, lines: 0.42 },
   Benches: { density: 50, lines: 0.75 },
   Pendants: { density: 60, lines: 0.35 },
-  Figures: { density: 1300, lines: 0.0, drip: true },
+  Figures: { density: 2200, lines: 0.0, drip: true },
   Frame: { density: 40, lines: 0.8 },
 };
 const EYE = 1.7;
@@ -39,9 +41,9 @@ const pointsVert = /* glsl */ `
     vec3 p = position;
     float a = 0.35 + 0.65 * fract(aSeed * 13.7);
     // dripping particles: a share of each figure's points slides down and fades
-    if (aDrip > 0.5 && fract(aSeed * 7.3) > 0.55) {
+    if (aDrip > 0.5 && fract(aSeed * 7.3) > 0.85) {
       float k = fract(uTime * (0.05 + 0.08 * fract(aSeed * 3.1)) + aSeed);
-      p.y -= k * 1.6;
+      p.y -= k * 0.9;
       a *= 1.0 - k;
     }
     a *= 0.75 + 0.25 * sin(uTime * (1.0 + 3.0 * fract(aSeed * 5.0)) + aSeed * 40.0); // twinkle
@@ -111,10 +113,52 @@ function titleTexture(title, sub) {
   return t;
 }
 
+// Bounds of the artwork inside a logo image: pixels that differ from the corner background
+function artBounds(img) {
+  const k = Math.min(1, 400 / Math.max(img.width, img.height));
+  const w = Math.round(img.width * k), h = Math.round(img.height * k);
+  const g = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data;
+  const bg = d.slice(0, 4);
+  let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const diff = bg[3] < 128 ? d[i + 3] > 40 : Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60;
+    if (diff) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < x0) return { x: 0, y: 0, w: img.width, h: img.height };
+  return { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
+}
+
+// Logo card: the logo on its own background colour (sampled from the corner), framed in the
+// project colour. Without `fill` the whole image is contain-fit, so full-bleed logos like Vaani's fill the screen.
+function logoTexture(img, { color, fill }) {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 640;
+  const g = cv.getContext('2d');
+  g.drawImage(img, 0, 0, 1, 1, 0, 0, 1, 1);
+  const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data;
+  g.fillStyle = a > 128 ? `rgb(${r},${gr},${b})` : '#050505';
+  g.fillRect(0, 0, 1024, 640);
+  const src = fill ? artBounds(img) : { x: 0, y: 0, w: img.width, h: img.height };
+  const k = fill ? Math.min(1024 * fill / src.w, 640 * fill / src.h) : Math.min(1024 / src.w, 640 / src.h) * (a > 128 ? 1 : 0.8);
+  const w = src.w * k, h = src.h * k;
+  g.drawImage(img, src.x, src.y, src.w, src.h, (1024 - w) / 2, (640 - h) / 2, w, h);
+  g.strokeStyle = color; g.lineWidth = 18;
+  g.strokeRect(9, 9, 1024 - 18, 640 - 18);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false; // glTF UV convention
+  return t;
+}
+
 export async function createHall(canvas, { onHover, onStop } = {}) {
-  const [gltf, manifest] = await Promise.all([
-    new GLTFLoader().loadAsync('/models/hall.glb'),
-    fetch('/media/manifest.json').then((r) => r.json()),
+  const loader = new GLTFLoader();
+  const [gltf, figures, manifest] = await Promise.all([
+    loader.loadAsync('models/hall.glb'),
+    loader.loadAsync('models/figures.glb'),
+    fetch('media/manifest.json').then((r) => r.json()),
   ]);
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -127,6 +171,8 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
   const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 200);
 
   const root = gltf.scene;
+  root.getObjectByName('Figures')?.removeFromParent(); // the old box-people
+  root.add(figures.scene);
   root.updateMatrixWorld(true);
   const pointsMat = new THREE.ShaderMaterial({
     vertexShader: pointsVert, fragmentShader: pointsFrag,
@@ -197,16 +243,8 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     const info = PROJECTS.find((p) => p.id === s.id);
     const imgs = manifest[s.id] ?? [];
     const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: true });
-    if (imgs.length) {
-      texLoader.load(imgs[0].src, (t) => {
-        t.colorSpace = THREE.SRGBColorSpace;
-        t.flipY = false; // glTF UV convention
-        // cover-fit the image into the 16:10 screen
-        const sa = 4.4 / 2.75, ia = t.image.width / t.image.height;
-        if (ia > sa) { t.repeat.set(sa / ia, 1); t.offset.set((1 - sa / ia) / 2, 0); }
-        else { t.repeat.set(1, ia / sa); t.offset.set(0, (1 - ia / sa) / 2); }
-        mat.map = t; mat.needsUpdate = true;
-      });
+    if (info.logo) {
+      texLoader.load(info.logo, (t) => { mat.map = logoTexture(t.image, info); mat.needsUpdate = true; });
     } else {
       mat.map = titleTexture(info.title, 'WORK INCOMING');
     }
@@ -222,6 +260,7 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     // walker stops on the centre line, VIEW_DIST metres before the screen
     s.stopZ = s.center.z + VIEW_DIST;
     s.frame = Object.values(lineGroups).find((l) => l.name === `Frame_${s.id}`);
+    s.frame?.material.color.set(info.color);
     stops.push(s.stopZ);
   }
   const START_Z = floorBox.max.z - 3, END_Z = stops[stops.length - 1] - 6;
