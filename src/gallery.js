@@ -21,9 +21,20 @@ export function createGallery(root, manifest, { onClose } = {}) {
     title.textContent = name;
     meta.textContent = `${String(index + 1).padStart(2, '0')} / 05 — ${items.length} ${items.length === 1 ? 'work' : 'works'}`;
     blurb.textContent = BLURB[id] ?? '';
-    grid.innerHTML = items.length
-      ? items.map((it, i) => `<button class="g-item" data-i="${i}" style="aspect-ratio:${it.w}/${it.h}"><img src="${it.thumb}" loading="lazy" alt=""></button>`).join('')
-      : '<p class="g-empty">Work for this section is on its way.</p>';
+    // a project's Drive subfolders (Personal: music, sports) become side-by-side sections
+    const cats = [...new Set(items.map((it) => it.category).filter(Boolean))];
+    items = [...cats.flatMap((c) => items.filter((it) => it.category === c)), ...items.filter((it) => !it.category)];
+    const tile = (it) => `<button class="g-item" data-i="${items.indexOf(it)}" style="aspect-ratio:${it.w}/${it.h}"><img src="${it.thumb}" loading="lazy" alt=""></button>`;
+    const loose = items.filter((it) => !it.category);
+    grid.classList.toggle('g-split', cats.length > 0);
+    grid.innerHTML = !items.length
+      ? '<p class="g-empty">Work for this section is on its way.</p>'
+      : cats.length
+        ? cats.map((c) => {
+            const its = items.filter((it) => it.category === c);
+            return `<section class="g-cat"><h3>${c.toUpperCase()} <span>${its.length}</span></h3><div class="g-cols">${its.map(tile).join('')}</div></section>`;
+          }).join('') + (loose.length ? `<div class="g-cols g-loose">${loose.map(tile).join('')}</div>` : '')
+        : items.map(tile).join('');
     root.scrollTop = 0;
     root.classList.add('open');
     root.setAttribute('aria-hidden', 'false');

@@ -97,6 +97,13 @@ body.in-hall #hud { opacity: 1; }
 .g-close { color: var(--dim); letter-spacing: .14em; white-space: nowrap; }
 .g-close:hover { color: var(--fg); }
 .g-grid { columns: 4 260px; column-gap: 14px; }
+.g-grid.g-split { columns: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 72px; align-items: start; }
+.g-cat h3 { margin: 0 0 16px; font: 400 clamp(28px, 3.4vw, 48px)/1 Anton, Impact, sans-serif; letter-spacing: .02em; }
+.g-cat h3 span { font: 700 12px/1 var(--mono); color: var(--dim); letter-spacing: .14em; vertical-align: top; margin-left: 6px; }
+.g-cols { columns: 2; column-gap: 14px; }
+.g-loose { grid-column: 1 / -1; columns: auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 26px; }
+.g-loose .g-item { width: min(100%, 520px); margin: 0; }
+@media (max-width: 760px) { .g-grid.g-split { grid-template-columns: 1fr; row-gap: 32px; } }
 .g-item { display: block; width: 100%; margin: 0 0 14px; break-inside: avoid; background: #161618; overflow: hidden; }
 .g-item img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .5s ease, filter .3s; filter: grayscale(.35); }
 .g-item:hover img { transform: scale(1.03); filter: none; }

@@ -9,11 +9,11 @@ import { EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect, No
 
 export const PROJECTS = [
   // color: screen border + frame lines; fill: trim the logo to its artwork and fit it to this share of the screen
-  { id: 'fanverse', title: 'FANVERSE', logo: 'projects/logos/fanverse.png', color: '#3d3dff', fill: 0.86 },
   { id: 'blytz', title: 'BLYTZ', logo: 'projects/logos/blytz.jpg', color: '#00f582', fill: 0.74 },
-  { id: 'vaani', title: 'VAANI', logo: 'projects/logos/vaani.png', color: '#ec522c' },
   { id: 'np', title: 'NATIONAL PERMIT', logo: 'projects/logos/np-logo-whatsapp.jpg', color: '#ffffff' },
+  { id: 'vaani', title: 'VAANI', logo: 'projects/logos/vaani.png', color: '#ec522c' },
   { id: 'personal', title: 'PERSONAL', color: '#ffffff' },
+  { id: 'fanverse', title: 'FANVERSE', logo: 'projects/logos/fanverse.png', color: '#3d3dff', fill: 0.86 },
 ];
 
 // points per m² of surface, and line opacity, per Blender object
@@ -260,8 +260,10 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
 
   // screens: cover image (first in the project) or a title card while empty
   const texLoader = new THREE.TextureLoader();
-  const order = PROJECTS.map((p) => p.id);
-  screens.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  // Blender's screens are just slots: hand them to PROJECTS in walking order (entrance = high z)
+  const zOf = (m) => new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()).z;
+  screens.sort((a, b) => zOf(b.mesh) - zOf(a.mesh));
+  screens.forEach((s, i) => { s.slot = s.id; s.id = PROJECTS[i].id; });
   const stops = [];
   for (const s of screens) {
     const info = PROJECTS.find((p) => p.id === s.id);
@@ -283,7 +285,7 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     s.normal = new THREE.Vector3().fromBufferAttribute(nAttr, 0).transformDirection(s.mesh.matrixWorld);
     // walker stops on the centre line, VIEW_DIST metres before the screen
     s.stopZ = s.center.z + VIEW_DIST;
-    s.frame = Object.values(lineGroups).find((l) => l.name === `Frame_${s.id}`);
+    s.frame = Object.values(lineGroups).find((l) => l.name === `Frame_${s.slot}`);
     s.frame?.material.color.set(info.color);
     s.glow = screenGlow(info.color);
     s.glow.level = 1.8;
