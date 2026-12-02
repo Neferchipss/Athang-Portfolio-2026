@@ -1,10 +1,10 @@
 // Project overlay: masonry of the project's images, click one for a full-size view.
 const BLURB = {
-  fanverse: 'Stadium experiences and live screenings — match-day posters for the Fanverse community. Placeholder copy.',
-  blytz: 'Football and culture media brand — editorial covers, transfer drops and social campaigns. Placeholder copy.',
-  vaani: 'Packaging and identity — potli designs, pattern work and product mockups. Placeholder copy.',
-  np: 'National Permit — gig posters and line-up art for a live music series. Placeholder copy.',
-  personal: 'Personal explorations and side projects. Placeholder copy.',
+  fanverse: 'Stadium experiences and live screenings — match-day posters for the Fanverse community.',
+  blytz: 'An in-house media hub blending sports culture and hip-hop through content, visuals, and storytelling.',
+  vaani: 'Visual storytelling and design across branding, packaging, and digital experiences at Vaani Studio.',
+  np: "Building a visual identity for an independent record label celebrating India's evolving underground music scene.",
+  personal: 'Personal explorations and side projects.',
 };
 
 export function createGallery(root, manifest, { onClose } = {}) {

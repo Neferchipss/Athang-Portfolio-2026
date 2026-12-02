@@ -21,7 +21,7 @@ a, button { color: inherit; font: inherit; text-decoration: none; background: no
 .tag { margin: 0 0 14px; }
 .blurb { margin: 0; font-weight: 400; color: #cfcfd2; }
 .index { position: absolute; left: 32px; bottom: 32px; margin: 0; padding: 0; list-style: none; color: var(--dim); }
-.enter { position: absolute; right: 32px; bottom: 32px; color: var(--dim); }
+.enter { position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); white-space: nowrap; color: var(--dim); }
 .enter:hover { color: var(--fg); }
 
 /* the particle layer sits above the page and inverts what it crosses */
@@ -31,7 +31,7 @@ a, button { color: inherit; font: inherit; text-decoration: none; background: no
 @media (max-width: 640px) {
   #landing { padding: 20px 16px; }
   .intro, .index { left: 16px; }
-  .enter { right: 16px; bottom: 16px; }
+  .enter { bottom: 16px; }
   .index { bottom: 56px; }
 }
 /* touch: 44px tap targets, project index in thumb reach, swipe handle bottom-centre */
@@ -105,8 +105,8 @@ body.in-hall #hud { opacity: 1; }
 .g-loose .g-item { width: min(100%, 520px); margin: 0; }
 @media (max-width: 760px) { .g-grid.g-split { grid-template-columns: 1fr; row-gap: 32px; } }
 .g-item { display: block; width: 100%; margin: 0 0 14px; break-inside: avoid; background: #161618; overflow: hidden; }
-.g-item img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .5s ease, filter .3s; filter: grayscale(.35); }
-.g-item:hover img { transform: scale(1.03); filter: none; }
+.g-item img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .5s ease; }
+.g-item:hover img { transform: scale(1.03); }
 .g-empty { color: var(--dim); }
 .g-zoom { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.92); opacity: 0;
   pointer-events: none; transition: opacity .3s; cursor: zoom-out; }

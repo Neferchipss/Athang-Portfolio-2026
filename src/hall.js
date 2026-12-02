@@ -404,7 +404,6 @@ export async function createHall(canvas, { onHover, onStop } = {}) {
     }
     for (const s of screens) {
       const on = s === hovered || (s === near && w > 0.6);
-      s.mesh.material.color.setScalar(THREE.MathUtils.lerp(s.mesh.material.color.r, on ? 0.95 : 0.7, 1 - Math.exp(-dt * 6)));
       s.glow.level = THREE.MathUtils.lerp(s.glow.level, on ? 4 : 1.8, 1 - Math.exp(-dt * 5));
       s.glow.rim.material.color.copy(s.glow.base).multiplyScalar(s.glow.level * (1 + 0.06 * Math.sin(t * 2.2 + s.center.z)));
       s.glow.halo.material.opacity = s.glow.level * 0.12;
