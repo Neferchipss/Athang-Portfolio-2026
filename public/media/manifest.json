@@ -52,12 +52,6 @@
  ],
  "vaani": [
   {
-   "src": "media/vaani/FRONTTSO.webp",
-   "thumb": "media/vaani/FRONTTSO.thumb.webp",
-   "w": 930,
-   "h": 738
-  },
-  {
    "src": "media/vaani/Gulori-Honey-Vanilla-1-4.webp",
    "thumb": "media/vaani/Gulori-Honey-Vanilla-1-4.thumb.webp",
    "w": 844,
@@ -67,13 +61,31 @@
    "src": "media/vaani/GuloriPotliDesign26-V1-AT-17Jul26.webp",
    "thumb": "media/vaani/GuloriPotliDesign26-V1-AT-17Jul26.thumb.webp",
    "w": 1800,
-   "h": 1694
+   "h": 1680
   },
   {
    "src": "media/vaani/SANJE2.webp",
    "thumb": "media/vaani/SANJE2.thumb.webp",
    "w": 1080,
    "h": 1350
+  },
+  {
+   "src": "media/vaani/TSO-BestsellerBoxAdapt26-V1-AT-06Jul26.webp",
+   "thumb": "media/vaani/TSO-BestsellerBoxAdapt26-V1-AT-06Jul26.thumb.webp",
+   "w": 1800,
+   "h": 1096
+  },
+  {
+   "src": "media/vaani/TSO-MumraPack26-V2-18Nov26-p1.webp",
+   "thumb": "media/vaani/TSO-MumraPack26-V2-18Nov26-p1.thumb.webp",
+   "w": 1800,
+   "h": 947
+  },
+  {
+   "src": "media/vaani/TSO-MumraPack26-V2-18Nov26-p2.webp",
+   "thumb": "media/vaani/TSO-MumraPack26-V2-18Nov26-p2.thumb.webp",
+   "w": 1800,
+   "h": 947
   },
   {
    "src": "media/vaani/TVASA3.webp",
